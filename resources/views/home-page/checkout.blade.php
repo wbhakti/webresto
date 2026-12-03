@@ -702,6 +702,13 @@
                 </div>
 
                 <div class="payment-info-row">
+                    <span class="payment-info-label">Nomer WhatsApp</span>
+                    <span class="payment-info-value">
+                        {{ $phone_wa }}
+                    </span>
+                </div>
+
+                <div class="payment-info-row">
                     <span class="payment-info-label">Metode Pembayaran</span>
                     <span class="payment-info-value">
                         {{ $metodePembayaran }}

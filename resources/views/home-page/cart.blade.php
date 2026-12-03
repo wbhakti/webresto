@@ -321,6 +321,23 @@ window.addEventListener('pageshow', function(event) {
                             </label>
                             <input type="text" class="form-control py-2" id="nama" name="nama" placeholder="Masukkan nama pemesan" required>
                         </div>
+
+                        <!-- Nomer WA Pemesan -->
+                        <div class="mb-3">
+                            <label for="phone" class="form-label fw-bold">
+                                <i class="bi-whatsapp"></i> Nomer WhatsApp
+                            </label>
+                            <input type="tel"
+                                class="form-control py-2"
+                                id="phone"
+                                name="phone"
+                                placeholder="Masukkan nomor WhatsApp"
+                                inputmode="numeric"
+                                autocomplete="tel"
+                                maxlength="15"
+                                pattern="[0-9]{10,15}"
+                                required>
+                            </div>
                 
                         <!-- Nomor Meja -->
                         <div class="mb-3">

@@ -239,95 +239,167 @@ class CartController extends Controller
     }
 
     public function checkout(Request $request)
-    {   
-        try{
+    {
+        $request->validate([
+            'nama' => ['required', 'string', 'max:255'],
+            'phone' => ['required', 'regex:/^[0-9]{10,15}$/'],
+            'meja' => ['required'],
+            'metode_pembayaran' => ['required'],
+        ]);
 
-            $invoiceNumber = 'ORDER'.Carbon::now()->format('YmdHis');
+        try {
+            $now = Carbon::now();
+            $invoiceNumber = 'ORDER' . $now->format('YmdHis');
+
             $merchant = DB::table('merchants')->first();
-            $components = explode(",", $merchant->table_name);
-            $mmeja = $components[$request->input('meja')];
 
-            $cart    = session('cart', []);
-			$details = [];
-			$subtotal = 0;
+            if (!$merchant) {
+                throw new \Exception('Data merchant tidak ditemukan.');
+            }
+
+            $components = explode(',', $merchant->table_name);
+            $mejaIndex = (int) $request->input('meja');
+
+            if (!isset($components[$mejaIndex])) {
+                throw new \Exception('Nomor meja tidak valid.');
+            }
+
+            $mmeja = trim($components[$mejaIndex]);
+
+            $cart = session('cart', []);
+
+            if (empty($cart)) {
+                return redirect()->route('menu')
+                    ->with('error', 'Keranjang belanja kosong.');
+            }
+
+            $details = [];
+            $subtotal = 0;
             $subtotaldiscount = 0;
             $idPromotion = '';
 
-			foreach ($cart as $id => $item) {
-				$qty   = (int) ($item['quantity'] ?? 0);
-				$price = (int) ($item['price'] ?? 0);
+            foreach ($cart as $id => $item) {
+                $qty = (int) ($item['quantity'] ?? 0);
+                $price = (int) ($item['price'] ?? 0);
                 $discount = (int) ($item['product_discount'] ?? 0);
+
+                if ($qty <= 0 || $price < 0 || $discount < 0) {
+                    throw new \Exception('Data produk dalam keranjang tidak valid.');
+                }
+
                 $subtotal += $qty * $price;
                 $subtotaldiscount += $qty * $discount;
 
-                $idPromotion = $item['promotion_id'];
+                if (!empty($item['promotion_id'])) {
+                    $idPromotion = $item['promotion_id'];
+                }
 
-				$details[] = [
-					'product_id'    => $item['product_id'],
-                    'product_name'  => $item['product_name'],
-                    'price'         => $price,
-                    'quantity'      => $qty,
-                    'discount'      => $qty * $discount,
-                    'subtotal'      => $qty * $price,
-					'note'          => $item['note'],
-				];
-			}
-
-            $qrisDynamic = QrisService::makeDynamicQR($merchant->qris_info, $subtotal - $subtotaldiscount);
-
-            // Simpan data ke database
-            $transactionId = DB::table('transactions')->insertGetId([
-                'invoice_number'    => $invoiceNumber,
-                'source'            => 'WEB ORDER',
-                'customer'          => $request->input('nama'),
-                'customer_hp'       => '',
-                'table_id'          => $mmeja,
-                'cashier_id'        => '',
-                'qr_code'           => $qrisDynamic,
-                'subtotal'          => $subtotal,
-                'discount'          => $subtotaldiscount,
-                'tax'               => '0',
-                'service_charge'    => '0',
-                'grand_total'       => $subtotal - $subtotaldiscount,
-                'payment_status'    => 'UNPAID',
-                'payment_method'    => $request->input('metode_pembayaran'),
-                'order_status'      => 'UNPAID',
-                'notes'             => '',
-                'created_at'        => Carbon::now()->format('Y-m-d H:i:s')
-            ]);
-
-            foreach ($details as $item) {
-				DB::table('transaction_items')->insert([
-                    'transaction_id'=> $transactionId,
-                    'product_id'    => $item['product_id'],
-                    'product_name'  => $item['product_name'],
-                    'price'         => $item['price'],
-                    'quantity'      => $item['quantity'],
-                    'discount'      => $item['discount'],
-                    'subtotal'      => $item['subtotal'],
-					'note'          => $item['note'],
-                    'created_at'    => Carbon::now()->format('Y-m-d H:i:s')
-                ]);
-			}
-
-            if ($idPromotion != ''){
-                DB::table('promotion_usages')->insert([
-                    'promotion_id'    => $idPromotion,
-                    'transaction_id'  => $transactionId,
-                    'customer_id'     => $request->input('nama'),
-                    'discount_amount' => $subtotaldiscount,
-                    'used_at'         => Carbon::now()->format('Y-m-d H:i:s')
-                ]);
+                $details[] = [
+                    'product_id'   => $item['product_id'],
+                    'product_name' => $item['product_name'],
+                    'price'        => $price,
+                    'quantity'     => $qty,
+                    'discount'     => $qty * $discount,
+                    'subtotal'     => $qty * $price,
+                    'note'         => $item['note'] ?? '',
+                ];
             }
 
-            // Notifikasi FCM tidak boleh menggagalkan upload.
+            $grandTotal = $subtotal - $subtotaldiscount;
+
+            if ($grandTotal < 0) {
+                throw new \Exception('Total pembayaran tidak valid.');
+            }
+
+            // Generate QRIS sebelum penyimpanan database.
+            $qrisDynamic = QrisService::makeDynamicQR(
+                $merchant->qris_info,
+                $grandTotal
+            );
+
+            /*
+            * TRANSACTION DATABASE
+            * Semua insert harus berhasil atau semuanya dibatalkan.
+            */
+            $transactionId = DB::transaction(function () use (
+                $invoiceNumber,
+                $request,
+                $mmeja,
+                $qrisDynamic,
+                $subtotal,
+                $subtotaldiscount,
+                $grandTotal,
+                $details,
+                $idPromotion,
+                $now
+            ) {
+                // 1. Simpan transaksi utama
+                $transactionId = DB::table('transactions')->insertGetId([
+                    'invoice_number' => $invoiceNumber,
+                    'source' => 'WEB ORDER',
+                    'customer' => $request->input('nama'),
+                    'customer_hp' => $request->input('phone'),
+                    'table_id' => $mmeja,
+                    'cashier_id' => '',
+                    'qr_code' => $qrisDynamic,
+                    'subtotal' => $subtotal,
+                    'discount' => $subtotaldiscount,
+                    'tax' => 0,
+                    'service_charge' => 0,
+                    'grand_total' => $grandTotal,
+                    'payment_status' => 'UNPAID',
+                    'payment_method' => $request->input('metode_pembayaran'),
+                    'order_status' => 'UNPAID',
+                    'notes' => '',
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+
+                // 2. Simpan seluruh item transaksi
+                $transactionItems = [];
+
+                foreach ($details as $item) {
+                    $transactionItems[] = [
+                        'transaction_id' => $transactionId,
+                        'product_id' => $item['product_id'],
+                        'product_name' => $item['product_name'],
+                        'price' => $item['price'],
+                        'quantity' => $item['quantity'],
+                        'discount' => $item['discount'],
+                        'subtotal' => $item['subtotal'],
+                        'note' => $item['note'],
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
+
+                DB::table('transaction_items')->insert($transactionItems);
+
+                // 3. Simpan penggunaan promo jika ada
+                if (!empty($idPromotion)) {
+                    DB::table('promotion_usages')->insert([
+                        'promotion_id' => $idPromotion,
+                        'transaction_id' => $transactionId,
+                        'customer_id' => null,
+                        'discount_amount' => $subtotaldiscount,
+                        'used_at' => $now,
+                    ]);
+                }
+
+                return $transactionId;
+            });
+
+            /*
+            * Sampai di sini database sudah berhasil COMMIT.
+            * FCM tidak boleh menggagalkan transaksi checkout.
+            */
             try {
                 $admin = User::where('role', 'kasir')->first();
 
                 if (!$admin) {
-                    Log::warning('Admin kasir tidak ditemukan');
+                    Log::warning('Admin kasir tidak ditemukan.');
                 } elseif (empty($admin->fcm_token)) {
-                    Log::warning('FCM token admin kosong', [
+                    Log::warning('FCM token admin kosong.', [
                         'admin_id' => $admin->id,
                     ]);
                 } else {
@@ -341,6 +413,7 @@ class CartController extends Controller
                             'type' => 'NEW_ORDER',
                             'idTransaksi' => (string) $transactionId,
                             'customer' => $request->input('nama'),
+                            'customer_hp' => $request->input('phone'),
                             'meja' => (string) $mmeja,
                             'status' => 'UNPAID',
                         ]
@@ -348,18 +421,25 @@ class CartController extends Controller
                 }
             } catch (\Throwable $e) {
                 Log::error('Gagal kirim FCM', [
+                    'transaction_id' => $transactionId,
                     'error' => $e->getMessage(),
                 ]);
             }
-            
 
+            // Kosongkan cart hanya setelah database berhasil commit.
             session()->forget('cart');
 
-            return redirect()->route('success', ['id' => $transactionId]);
+            return redirect()->route('success', [
+                'id' => $transactionId
+            ]);
 
-        }catch (\Exception $e) {
-            Log::error('Gagal proses data: ' . $e->getMessage());
-            return redirect()->route('menu')->with('error', 'gagal checkout');
+        } catch (\Throwable $e) {
+            Log::error('Gagal proses checkout', [
+                'error' => $e->getMessage(),
+            ]);
+
+            return redirect()->route('menu')
+                ->with('error', 'Gagal checkout. Silakan coba kembali.');
         }
     }
 
