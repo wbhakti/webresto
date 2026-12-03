@@ -702,7 +702,7 @@
                 </div>
 
                 <div class="payment-info-row">
-                    <span class="payment-info-label">Nomer WhatsApp</span>
+                    <span class="payment-info-label">Nomor WhatsApp</span>
                     <span class="payment-info-value">
                         {{ $phone_wa }}
                     </span>

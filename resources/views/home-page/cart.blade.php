@@ -325,7 +325,7 @@ window.addEventListener('pageshow', function(event) {
                         <!-- Nomer WA Pemesan -->
                         <div class="mb-3">
                             <label for="phone" class="form-label fw-bold">
-                                <i class="bi-whatsapp"></i> Nomer WhatsApp
+                                <i class="bi-whatsapp"></i> Nomor WhatsApp
                             </label>
                             <input type="tel"
                                 class="form-control py-2"
@@ -478,10 +478,17 @@ window.addEventListener('pageshow', function(event) {
 
         var nama = document.getElementById('nama');
         var meja = document.getElementById('meja');
+        var phone = document.getElementById('phone');
         var metodePembayaran = document.getElementById('metode_pembayaran');
 
         if (!nama || nama.value.trim() === "") {
             alert("Nama harus diisi!");
+            event.preventDefault(); // Cegah submit form
+            return false;
+        }
+
+        if (!phone || phone.value.trim() === "") {
+            alert("Nomor WhatsApp harus diisi!");
             event.preventDefault(); // Cegah submit form
             return false;
         }
