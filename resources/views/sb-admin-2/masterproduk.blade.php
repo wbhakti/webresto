@@ -67,13 +67,13 @@
                         <div class="button-group">
                             <td>
                                 @if($item->is_active == 1) 
-                                <form method="POST" action="/activedProducts" style="display: inline;">
+                                <form method="POST" action="/dashboard/activedProducts" style="display: inline;">
                                     @csrf
                                     <input type="hidden" name="row_id" value="{{ $item->id }}">
                                     <button type="submit" name="proses" value="not_actived" class="btn btn-success mb-2">Aktif</button>
                                 </form> 
                                 @else
-                                <form method="POST" action="/activedProducts" style="display: inline;">
+                                <form method="POST" action="/dashboard/activedProducts" style="display: inline;">
                                     @csrf
                                     <input type="hidden" name="row_id" value="{{ $item->id }}">
                                     <button type="submit" name="proses" value="actived" class="btn btn-warning mb-2">Non Aktif</button>
@@ -92,7 +92,7 @@
                                     data-category_id="{{ $item->category_id }}"
                                     data-image="{{ $item->image }}">Edit</button>
                                 
-                                <form method="POST" action="/editProducts" style="display: inline;">
+                                <form method="POST" action="/dashboard/editProducts" style="display: inline;">
                                     @csrf
                                     <input type="hidden" name="row_id" value="{{ $item->id }}">
                                     <button type="submit" name="proses" value="delete" class="btn btn-danger mb-2">Delete</button>
@@ -121,7 +121,7 @@
                     </button>
                 </div>
                 <div class="modal-body">
-                    <form id="editForm" method="POST" action="/editProducts" enctype="multipart/form-data">
+                    <form id="editForm" method="POST" action="/dashboard/editProducts" enctype="multipart/form-data">
                         @csrf
                         <input type="hidden" name="proses" value="edit">
                         <input type="hidden" name="row_id" id="editRowid">
@@ -183,7 +183,7 @@
                     </button>
                 </div>
                 <div class="modal-body">
-                    <form id="editForm" method="POST" action="/addProducts" enctype="multipart/form-data">
+                    <form id="editForm" method="POST" action="/dashboard/addProducts" enctype="multipart/form-data">
                         @csrf
                         
                         <input type="hidden" name="proses" value="add">
