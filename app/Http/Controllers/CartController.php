@@ -445,25 +445,40 @@ class CartController extends Controller
 
     public function success($id)
     {
-        try{
+        try {
 
-            $transaction = DB::table('transactions')->where('transaction_id', $id)->first();
+            $transaction = DB::table('transactions')
+                ->where('transaction_id', $id)
+                ->first();
 
             if (!$transaction) {
                 abort(404);
             }
 
-            $merchant = DB::table('merchants')->first();
-            $phone_wa = $merchant->phone; 
+            // Jika pembayaran sudah PAID, arahkan ke halaman tracking
+            if (strtoupper($transaction->payment_status) === 'PAID') {
 
-            // Ambil data dari request
+                // Simpan nomor WhatsApp untuk ditampilkan otomatis di tracking
+                if (!empty($transaction->customer_hp)) {
+                    session(['tracking_phone' => $transaction->customer_hp]);
+                }
+
+                return redirect()->route('order.tracking');
+            }
+
+            $merchant = DB::table('merchants')->first();
+            $phone_wa = $merchant->phone ?? null;
+
             $nama = $transaction->customer;
             $meja = $transaction->table_id;
             $qrisDynamic = $transaction->qr_code;
             $totalTagihan = $transaction->subtotal;
-            $details = DB::table('transaction_items')->where('transaction_id', $id)->get();
 
-            if($transaction->payment_method == 'qris'){
+            $details = DB::table('transaction_items')
+                ->where('transaction_id', $id)
+                ->get();
+
+            if ($transaction->payment_method == 'qris') {
 
                 $textHeading = 'Order berhasil dibuat!';
                 $textBody = 'Segera lakukan pembayaran untuk proses pemesanan makanan!';
@@ -485,14 +500,14 @@ class CartController extends Controller
                     'invoiceNumber' => $transaction->invoice_number
                 ]);
 
-            }else{
+            } else {
+
                 $textHeading = 'Order berhasil dibuat!';
                 $textBody = 'Segera lakukan pembayaran dikasir!';
 
                 return view('home-page.checkout', [
                     'phone_wa' => $phone_wa,
                     'cartCount' => 0,
-                    'qrisImage' => $qrisImage,
                     'isQRIS' => false,
                     'head' => $textHeading,
                     'body' => $textBody,
@@ -507,9 +522,12 @@ class CartController extends Controller
                 ]);
             }
 
-        }catch (\Exception $e) {
+        } catch (\Exception $e) {
+
             Log::error('Gagal proses data: ' . $e->getMessage());
-            return redirect()->route('menu')->with('error', 'status transaksi gagal');
+
+            return redirect()->route('menu')
+                ->with('error', 'Status transaksi gagal');
         }
     }
 

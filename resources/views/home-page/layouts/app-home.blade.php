@@ -38,14 +38,31 @@
         <!-- Navigation-->
         <nav class="navbar custom-navbar fixed-top">
             <div class="container px-4 px-lg-5">
-                <a class="navbar-brand" href="{{ url('/') }}" style="color: #fff;"><b>Home</b></a>
-                <form class="d-flex" action="/cart" method="GET">
-                    <button class="btn btn-outline-dark" type="submit">
-                        <i class="bi-cart-fill me-1"></i>
-                        Cart
-                        <span id="cart-badge" class="badge bg-dark text-white ms-1 rounded-pill">{{ $cartCount }}</span>
-                    </button>
-                </form>                    
+
+                <a class="navbar-brand" href="{{ url('/') }}" style="color:#fff;">
+                    <b>Home</b>
+                </a>
+
+                <div class="d-flex align-items-center">
+
+                    <a href="{{ route('order.tracking') }}"
+                    class="btn btn-outline-light me-2">
+                        <i class="fas fa-receipt me-1"></i>
+                        Tracking
+                    </a>
+
+                    <form class="d-flex" action="/cart" method="GET">
+                        <button class="btn btn-outline-dark" type="submit">
+                            <i class="bi-cart-fill me-1"></i>
+                            Cart
+                            <span id="cart-badge"
+                                class="badge bg-dark text-white ms-1 rounded-pill">
+                                {{ $cartCount ?? 0 }}
+                            </span>
+                        </button>
+                    </form>
+
+                </div>
             </div>
         </nav>
         

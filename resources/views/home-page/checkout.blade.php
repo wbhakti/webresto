@@ -1363,6 +1363,8 @@ document.addEventListener('DOMContentLoaded', function () {
                     window.open(waLink, '_blank');
                     modalConfirmation.hide();
 
+                    window.location.href = "{{ route('order.tracking') }}";
+
                 });
 
             } else {
