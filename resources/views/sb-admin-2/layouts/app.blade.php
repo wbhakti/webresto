@@ -219,7 +219,7 @@
                     <!-- PEMBAYARAN -->
                     <!-- ========================= -->
 
-                    <h6 class="collapse-header">
+                    <!-- <h6 class="collapse-header">
                         Pembayaran
                     </h6>
 
@@ -245,14 +245,14 @@
                     href="{{ url('laporan/pembayaran/edc') }}">
                         <i class="fas fa-credit-card fa-fw mr-2"></i>
                         EDC
-                    </a>
+                    </a> -->
 
 
                     <!-- ========================= -->
                     <!-- PROMO -->
                     <!-- ========================= -->
 
-                    <h6 class="collapse-header">
+                    <!-- <h6 class="collapse-header">
                         Promo
                     </h6>
 
@@ -266,7 +266,7 @@
                     href="{{ url('laporan/promo/diskon') }}">
                         <i class="fas fa-percent fa-fw mr-2"></i>
                         Total Diskon
-                    </a>
+                    </a> -->
 
 
                     <!-- ========================= -->
@@ -277,11 +277,11 @@
                         Operasional
                     </h6>
 
-                    <a class="collapse-item"
+                    <!-- <a class="collapse-item"
                     href="{{ url('laporan/shift-kasir') }}">
                         <i class="fas fa-user-clock fa-fw mr-2"></i>
                         Shift Kasir
-                    </a>
+                    </a> -->
 
                     <a class="collapse-item"
                     href="{{ url('laporan/cancel-refund') }}">
@@ -294,7 +294,7 @@
                     <!-- PROFIT -->
                     <!-- ========================= -->
 
-                    <h6 class="collapse-header">
+                    <!-- <h6 class="collapse-header">
                         Profit
                     </h6>
 
@@ -308,7 +308,7 @@
                     href="{{ url('laporan/profit/gross-profit') }}">
                         <i class="fas fa-chart-pie fa-fw mr-2"></i>
                         Gross Profit
-                    </a>
+                    </a> -->
 
                 </div>
             </div>
