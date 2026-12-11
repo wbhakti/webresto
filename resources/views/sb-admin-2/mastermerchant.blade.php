@@ -367,7 +367,7 @@
                 <form
                     id="editForm"
                     method="POST"
-                    action="{{ url('/postmerchant') }}"
+                    action="{{ url('/dashboard/postmerchant') }}"
                     enctype="multipart/form-data"
                 >
 
