@@ -47,6 +47,7 @@
                     <tr>
                         <th>No</th>
                         <th>Code</th>
+                        <th>Metode Promo</th>
                         <th>Nama Diskon</th>
                         <th>Deskripsi</th>
                         <th>Tipe</th>
@@ -63,6 +64,13 @@
                     <tr>
                         <td>{{ $item->id }}</td>
                         <td>{{ $item->code }}</td>
+                        <td>
+                            @if($item->promotion_method == 'automatic')
+                                <span class="badge badge-success">Otomatis</span>
+                            @elseif($item->promotion_method == 'voucher')
+                                <span class="badge badge-primary">Kode Voucher</span>
+                            @endif
+                        </td>
                         <td>{{ $item->name }}</td>
                         <td>{{ $item->description }}</td>
                         <td>{{ $item->type }}</td>
@@ -128,13 +136,35 @@
 
                 <div class="modal-body">
 
-                    <form id="addForm" method="POST" action="/addPromotions">
+                    <form id="addForm" method="POST" action="/dashboard/addPromotions">
                         @csrf
                         <input type="hidden" name="proses" value="add">
                         {{-- CODE --}}
-                        <div class="form-group"> 
-                            <label for="addcode"> <b>CODE</b> </label>
-                            <input type="text" name="code" id="addcode" class="form-control" required>
+                        <div class="form-group">
+                            <label for="addcode"><b>CODE</b></label>
+                            <input type="text"
+                                name="code"
+                                id="addcode"
+                                class="form-control text-uppercase"
+                                placeholder="Contoh: HEMAT20">
+                            <small class="form-text text-muted">
+                                Kode hanya wajib diisi jika memilih Kode Voucher.
+                            </small>
+                        </div>
+
+                        {{-- METODE PROMO --}}
+                        <div class="form-group">
+                            <label for="addPromotionMethod"><b>Metode Promo</b></label>
+                            <select class="form-control"
+                                name="promotion_method"
+                                id="addPromotionMethod"
+                                required>
+                                <option value="automatic">Promo Otomatis</option>
+                                <option value="voucher">Kode Voucher</option>
+                            </select>
+                            <small class="form-text text-muted">
+                                Promo otomatis diterapkan oleh sistem. Voucher harus dimasukkan pelanggan.
+                            </small>
                         </div>
 
                         {{-- NAMA --}}
@@ -252,14 +282,30 @@
 
                 <div class="modal-body">
 
-                    <form id="addForm" method="POST" action="/editPromotions">
+                    <form id="addForm" method="POST" action="/dashboard/editPromotions">
                         @csrf
                         <input type="hidden" name="proses" value="edit">
                         <input type="hidden" name="id_promo" id="editRowid">
                         {{-- CODE --}}
-                        <div class="form-group"> 
-                            <label for="editcode"> <b>CODE</b> </label>
-                            <input type="text" name="code" id="editcode" class="form-control" required>
+                        <div class="form-group">
+                            <label for="editcode"><b>CODE</b></label>
+                            <input type="text"
+                                name="code"
+                                id="editcode"
+                                class="form-control text-uppercase"
+                                placeholder="Contoh: HEMAT20">
+                        </div>
+
+                        {{-- METODE PROMO --}}
+                        <div class="form-group">
+                            <label for="editPromotionMethod"><b>Metode Promo</b></label>
+                            <select class="form-control"
+                                name="promotion_method"
+                                id="editPromotionMethod"
+                                required>
+                                <option value="automatic">Promo Otomatis</option>
+                                <option value="voucher">Kode Voucher</option>
+                            </select>
                         </div>
 
                         {{-- NAMA --}}
@@ -405,7 +451,7 @@ $(document).ready(function() {
         $(document).on('click', '.btn-edit', function() {
             var data = $(this).data('item');
 
-
+            $('#editPromotionMethod').val(data.promotion_method);
             $('#editRowid').val(data.id);
             $('#editcode').val(data.code);
             $('#editname').val(data.name);
@@ -419,6 +465,35 @@ $(document).ready(function() {
             $('#editModal').modal('show');
         });
     });
+
+    $(document).ready(function () {
+
+        function updatePromotionMethod(formType) {
+
+            let method = $('#' + formType + 'PromotionMethod').val();
+            let codeInput = $('#' + formType + 'code');
+
+            if (method === 'voucher') {
+                codeInput.prop('required', true);
+                codeInput.attr('placeholder', 'Contoh: HEMAT20');
+            } else {
+                codeInput.prop('required', false);
+                codeInput.val('');
+                codeInput.attr('placeholder', 'Tidak diperlukan untuk promo otomatis');
+            }
+        }
+
+        $('#addPromotionMethod').on('change', function () {
+            updatePromotionMethod('add');
+        });
+
+        $('#editPromotionMethod').on('change', function () {
+            updatePromotionMethod('edit');
+        });
+
+        $('#addPromotionMethod').trigger('change');
+
+        });
 </script>
 
 <script>

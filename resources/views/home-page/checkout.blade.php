@@ -776,8 +776,7 @@
                     @php
                         $productDiscount = $item->discount ?? 0;
                         $subtotalProduk = $item->quantity * $item->price;
-                        $diskonProduk = $item->quantity * $productDiscount;
-                        $totalProduk = $subtotalProduk - $diskonProduk;
+                        $totalProduk = $subtotalProduk - $productDiscount;
                     @endphp
 
                     <div class="payment-order-item">
@@ -798,7 +797,7 @@
                                 @if ($productDiscount > 0)
                                     <br>
                                     Diskon produk:
-                                    Rp {{ number_format($diskonProduk, 0, ',', '.') }}
+                                    Rp {{ number_format($productDiscount, 0, ',', '.') }}
                                 @endif
                             </div>
                         </div>

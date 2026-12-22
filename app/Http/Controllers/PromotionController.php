@@ -49,146 +49,213 @@ class PromotionController extends Controller {
         return response()->json($promotion);
     }
 
+    
     public function AddPromotions(Request $request)
     {
         try {
-            
+
             if (!session()->has('user_id')) {
-                return redirect()->route('Login')->with('error', 'You must be logged in to access the menu.');
+                return redirect()->route('Login')
+                    ->with('error', 'You must be logged in to access the menu.');
             }
 
             $request->validate([
-                'code'          => 'required',
-                'name'          => 'required',
-                'promo_type'    => 'required',
-                'promo_value'   => 'required|numeric',
-                'start_time'    => 'required',
-                'end_time'      => 'required',
-                'scope'         => 'required|in:all,category,product',
+                'promotion_method' => 'required|in:automatic,voucher',
+                'code' => 'nullable|required_if:promotion_method,voucher|string|max:45|unique:promotions,code',
+                'name' => 'required|string|max:150',
+                'description' => 'nullable|string|max:150',
+                'promo_type' => 'required|in:percentage,fixed',
+                'promo_value' => 'required|numeric|min:0',
+                'start_time' => 'required|date_format:H:i',
+                'end_time' => 'required|date_format:H:i',
+                'scope' => 'required|in:all,category,product',
+                'category_ids' => 'required_if:scope,category|array',
+                'category_ids.*' => 'integer',
+                'product_ids' => 'required_if:scope,product|array',
+                'product_ids.*' => 'integer',
             ]);
 
-            $promotion = Promotion::create([
-                'code'          => $request->code,
-                'name'          => $request->name,
-                'description'   => $request->description,
-                'type'          => $request->promo_type,
-                'value'         => $request->promo_value,
-                'start_at'      => $request->start_time,
-                'end_at'        => $request->end_time,
-                'is_active'     => true,
-                'scope'         => $request->scope,
-                'created_at'    => Carbon::now()->format('Y-m-d H:i:s')
-            ]);
+            DB::transaction(function () use ($request) {
 
-            if ($request->scope === 'category') {
-                foreach ($request->category_ids ?? [] as $categoryId) {
-                    $promotion->categories()->create([
-                        'category_id' => $categoryId,
-                        'created_at'  => Carbon::now()->format('Y-m-d H:i:s')
-                    ]);
+                $now = Carbon::now();
+
+                // Promo otomatis tidak menggunakan kode voucher.
+                $code = $request->promotion_method === 'voucher'
+                    ? strtoupper(trim($request->code))
+                    : null;
+
+                $promotion = Promotion::create([
+                    'code'             => $code,
+                    'promotion_method' => $request->promotion_method,
+                    'name'             => $request->name,
+                    'description'      => $request->description,
+                    'type'             => $request->promo_type,
+                    'value'            => $request->promo_value,
+                    'start_at'         => $request->start_time,
+                    'end_at'           => $request->end_time,
+                    'is_active'        => true,
+                    'scope'            => $request->scope,
+                    'created_at'       => $now,
+                    'updated_at'       => $now,
+                ]);
+
+                // Simpan relasi kategori.
+                if ($request->scope === 'category') {
+
+                    foreach ($request->category_ids ?? [] as $categoryId) {
+                        $promotion->categories()->create([
+                            'category_id' => $categoryId,
+                            'created_at'  => $now,
+                            'updated_at'  => $now,
+                        ]);
+                    }
                 }
-            }
-            
-            if ($request->scope === 'product') {
-                foreach ($request->product_ids ?? [] as $productId) {
-                    $promotion->products()->create([
-                        'product_id' => $productId,
-                        'created_at' => Carbon::now()->format('Y-m-d H:i:s')
-                    ]);
+
+                // Simpan relasi produk.
+                if ($request->scope === 'product') {
+
+                    foreach ($request->product_ids ?? [] as $productId) {
+                        $promotion->products()->create([
+                            'product_id' => $productId,
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ]);
+                    }
                 }
-            }
+            });
 
+            return redirect()->route('MasterPromotions')
+                ->with('success', 'Berhasil tambah promo');
 
-            return redirect()->route('MasterPromotions')->with('success', 'berhasil tambah promo');
+        } catch (\Throwable $e) {
 
-        } catch (\Exception $e) {
-            Log::error('Gagal proses data: ' . $e->getMessage());
-            return redirect()->route('MasterPromotions')->with('error', 'gagal simpan promo');
+            Log::error('Gagal tambah promo: ' . $e->getMessage());
+
+            return redirect()->route('MasterPromotions')
+                ->with('error', 'Gagal simpan promo: ' . $e->getMessage());
         }
     }
-
+    
     public function EditPromotions(Request $request)
     {
         try {
-            
+
             if (!session()->has('user_id')) {
-                return redirect()->route('Login')->with('error', 'You must be logged in to access the menu.');
+                return redirect()->route('Login')
+                    ->with('error', 'You must be logged in to access the menu.');
             }
 
-            if($request->input('proses') == 'edit'){
+            // EDIT PROMO
+            if ($request->input('proses') === 'edit') {
 
                 $request->validate([
-                    'code'          => 'required',
-                    'name'          => 'required',
-                    'promo_type'    => 'required',
-                    'promo_value'   => 'required|numeric',
-                    'start_time'    => 'required',
-                    'end_time'      => 'required',
-                    'scope'         => 'required|in:all,category,product',
+                    'id_promo' => 'required|integer|exists:promotions,id',
+                    'promotion_method' => 'required|in:automatic,voucher',
+                    'code' => [
+                        'nullable',
+                        'required_if:promotion_method,voucher',
+                        'string',
+                        'max:45',
+                        'unique:promotions,code,' . $request->id_promo . ',id',
+                    ],
+                    'name' => 'required|string|max:150',
+                    'description' => 'nullable|string|max:150',
+                    'promo_type' => 'required|in:percentage,fixed',
+                    'promo_value' => 'required|numeric|min:0',
+                    'start_time' => 'required|date_format:H:i',
+                    'end_time' => 'required|date_format:H:i',
+                    'scope' => 'required|in:all,category,product',
+                    'category_ids' => 'required_if:scope,category|array',
+                    'category_ids.*' => 'integer',
+                    'product_ids' => 'required_if:scope,product|array',
+                    'product_ids.*' => 'integer',
                 ]);
 
                 DB::transaction(function () use ($request) {
 
+                    $now = Carbon::now();
+
                     $promotion = Promotion::findOrFail($request->id_promo);
-            
-                    // Update data promotion
+
+                    // Promo otomatis tidak menggunakan kode.
+                    $code = $request->promotion_method === 'voucher'
+                        ? strtoupper(trim($request->code))
+                        : null;
+
+                    // Update data promo.
                     $promotion->update([
-                        'code'          => $request->code,
-                        'name'          => $request->name,
-                        'description'   => $request->description,
-                        'type'          => $request->promo_type,
-                        'value'         => $request->promo_value,
-                        'scope'         => $request->scope,
-                        'start_at'      => $request->start_time,
-                        'end_at'        => $request->end_time,
-                        'updated_at' => Carbon::now()->format('Y-m-d H:i:s')
+                        'code'             => $code,
+                        'promotion_method' => $request->promotion_method,
+                        'name'             => $request->name,
+                        'description'      => $request->description,
+                        'type'             => $request->promo_type,
+                        'value'            => $request->promo_value,
+                        'scope'            => $request->scope,
+                        'start_at'         => $request->start_time,
+                        'end_at'           => $request->end_time,
+                        'updated_at'       => $now,
                     ]);
-            
-                    // Hapus relasi lama
+
+                    // Hapus relasi lama.
                     PromotionProduct::where('promotion_id', $promotion->id)->delete();
-            
+
                     PromotionCategory::where('promotion_id', $promotion->id)->delete();
-            
-                    // Tambahkan relasi baru
+
+                    // Simpan relasi produk baru.
                     if ($request->scope === 'product') {
-            
+
                         foreach ($request->product_ids ?? [] as $productId) {
-            
+
                             PromotionProduct::create([
                                 'promotion_id' => $promotion->id,
                                 'product_id'   => $productId,
-                                'updated_at'    => Carbon::now()->format('Y-m-d H:i:s')
+                                'created_at'   => $now,
+                                'updated_at'   => $now,
                             ]);
                         }
                     }
-            
+
+                    // Simpan relasi kategori baru.
                     if ($request->scope === 'category') {
-            
+
                         foreach ($request->category_ids ?? [] as $categoryId) {
-            
+
                             PromotionCategory::create([
                                 'promotion_id' => $promotion->id,
                                 'category_id'  => $categoryId,
-                                'updated_at'    => Carbon::now()->format('Y-m-d H:i:s')
+                                'created_at'   => $now,
+                                'updated_at'   => $now,
                             ]);
                         }
                     }
-                });   
+                });
 
-                return redirect()->route('MasterPromotions')->with('success', 'berhasil edit data');
+                return redirect()->route('MasterPromotions')
+                    ->with('success', 'Berhasil edit data');
             }
-            else if ($request->input('proses') == 'delete'){
 
-                $promotion = Promotion::find($request->id_promo);
+            // DELETE PROMO
+            elseif ($request->input('proses') === 'delete') {
+
+                $promotion = Promotion::findOrFail($request->id_promo);
                 $promotion->delete();
 
-                return redirect()->route('MasterPromotions')->with('success', 'berhasil hapus data');
+                return redirect()->route('MasterPromotions')
+                    ->with('success', 'Berhasil hapus data');
             }
-        } catch (\Exception $e) {
-            Log::error('Gagal proses data: ' . $e->getMessage());
-            return redirect()->route('MasterPromotions')->with('error', 'gagal simpan data');
+
+            return redirect()->route('MasterPromotions')
+                ->with('error', 'Proses tidak valid');
+
+        } catch (\Throwable $e) {
+
+            Log::error('Gagal proses promo: ' . $e->getMessage());
+
+            return redirect()->route('MasterPromotions')
+                ->with('error', 'Gagal simpan data: ' . $e->getMessage());
         }
     }
+
 
     public function ActivedPromotions(Request $request)
     {

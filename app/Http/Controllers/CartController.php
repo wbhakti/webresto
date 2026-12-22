@@ -70,80 +70,225 @@ class CartController extends Controller
         ]);
     }
 
+    
     public function viewCart()
     {
         $cart = session()->get('cart', []);
 
         if (empty($cart)) {
-            return redirect('/')->with('error', 'Keranjang belanja Anda kosong.');
+            session()->forget('applied_voucher');
+
+            return redirect('/')
+                ->with('error', 'Keranjang belanja Anda kosong.');
         }
 
-        // Hit API Merchant
         $merchant = DB::table('merchants')->first();
         $cartCount = count($cart);
 
-        //RESET PROMO
+        $now = now();
+        $currentTime = $now->format('H:i:s');
+
+        $appliedVoucher = session()->get('applied_voucher');
+        $voucherDiscount = 0;
+
+        // Reset diskon agar tidak terjadi akumulasi dari perhitungan sebelumnya.
         foreach ($cart as $key => $item) {
             $cart[$key]['promotion_id'] = '';
             $cart[$key]['product_discount'] = 0;
-            session()->put('cart', $cart);
         }
 
-        // GET PROMO
-        $promotions = Promotion::where('is_active', true)
-            ->where(function ($query) {
-                $query->whereNull('start_at')
-                    ->orWhereTime('start_at', '<=', now()->format('H:i:s'));
-            })
-            ->where(function ($query) {
-                $query->whereNull('end_at')
-                    ->orWhereTime('end_at', '>=', now()->format('H:i:s'));
-            })
-            ->with(['products', 'categories'])
-            ->get();
+        // Hitung subtotal keranjang.
+        $subtotal = 0;
 
+        foreach ($cart as $item) {
+            $subtotal +=
+                (float) $item['price'] * (int) $item['quantity'];
+        }
 
+        /*
+        * JIKA VOUCHER AKTIF
+        * Promo otomatis tidak dijalankan.
+        */
+        if (!empty($appliedVoucher)) {
 
-        foreach ($promotions as $promotion) {
-            foreach ($cart as $key => $item) {
-                $product = Product::find($item['product_id']);
+            $voucher = Promotion::where(
+                'id',
+                $appliedVoucher['promotion_id'] ?? null
+            )
+                ->where('promotion_method', 'voucher')
+                ->where('is_active', true)
+                ->with(['products', 'categories'])
+                ->first();
 
-                if (!$product) {
-                    continue;
+            $voucherValid = $voucher !== null;
+
+            // Periksa masa berlaku voucher.
+            if ($voucherValid) {
+                if (
+                    $voucher->start_at &&
+                    $currentTime < $voucher->start_at
+                ) {
+                    $voucherValid = false;
                 }
 
-                // Cek apakah produk memenuhi promo
-                if (!$this->isApplicablePromo($promotion, $product)) {
-                    continue;
+                if (
+                    $voucher->end_at &&
+                    $currentTime > $voucher->end_at
+                ) {
+                    $voucherValid = false;
+                }
+            }
+
+            // Periksa minimum pembelian.
+            if (
+                $voucherValid &&
+                $subtotal < (float) $voucher->minimum_purchase
+            ) {
+                $voucherValid = false;
+            }
+
+            // Periksa kuota voucher.
+            if (
+                $voucherValid &&
+                !is_null($voucher->quota)
+            ) {
+                $usedQuota = DB::table('promotion_usages')
+                    ->where('promotion_id', $voucher->id)
+                    ->count();
+
+                if ($usedQuota >= $voucher->quota) {
+                    $voucherValid = false;
+                }
+            }
+
+            if ($voucherValid) {
+
+                // Hitung subtotal produk yang memenuhi syarat voucher.
+                $eligibleSubtotal = 0;
+
+                foreach ($cart as $item) {
+                    $product = Product::find($item['product_id']);
+
+                    if (
+                        $product &&
+                        $this->isApplicablePromo($voucher, $product)
+                    ) {
+                        $eligibleSubtotal +=
+                            (float) $item['price'] *
+                            (int) $item['quantity'];
+                    }
                 }
 
-                if ($promotion->type === 'percentage') {
-                    $itemDiscount = $item['price'] * ($promotion->value / 100);
-                } elseif ($promotion->discount_type === 'fixed') {
-                    // $itemDiscount =
-                    //     min($promotion->promo_value, $itemTotal);
+                if ($eligibleSubtotal > 0) {
+
+                    // Hitung diskon voucher.
+                    if ($voucher->type === 'percentage') {
+                        $voucherDiscount =
+                            $eligibleSubtotal * ($voucher->value / 100);
+
+                    } elseif ($voucher->type === 'fixed') {
+                        $voucherDiscount = min(
+                            $voucher->value,
+                            $eligibleSubtotal
+                        );
+                    }
+
+                    // Batasi diskon maksimum.
+                    if (
+                        !is_null($voucher->max_discount) &&
+                        $voucher->max_discount > 0
+                    ) {
+                        $voucherDiscount = min(
+                            $voucherDiscount,
+                            $voucher->max_discount
+                        );
+                    }
+
+                    $voucherDiscount = min(
+                        $voucherDiscount,
+                        $eligibleSubtotal
+                    );
+
                 } else {
-                    $itemDiscount = 0;
+                    $voucherValid = false;
                 }
+            }
 
-                $cart[$key]['promotion_id'] = $promotion->id;
-                $cart[$key]['product_discount'] = $itemDiscount;
-                session()->put('cart', $cart);
-
+            // Jika voucher tidak valid, hapus dari session.
+            if (!$voucherValid) {
+                session()->forget('applied_voucher');
+                $appliedVoucher = null;
+                $voucherDiscount = 0;
             }
         }
-            
+
+        /*
+        * JIKA TIDAK ADA VOUCHER
+        * Jalankan promo otomatis.
+        */
+        if (empty($appliedVoucher)) {
+
+            $promotions = Promotion::where('is_active', true)
+                ->where('promotion_method', 'automatic')
+                ->where(function ($query) use ($currentTime) {
+                    $query->whereNull('start_at')
+                        ->orWhereTime('start_at', '<=', $currentTime);
+                })
+                ->where(function ($query) use ($currentTime) {
+                    $query->whereNull('end_at')
+                        ->orWhereTime('end_at', '>=', $currentTime);
+                })
+                ->with(['products', 'categories'])
+                ->get();
+
+            foreach ($promotions as $promotion) {
+
+                foreach ($cart as $key => $item) {
+
+                    $product = Product::find($item['product_id']);
+
+                    if (
+                        !$product ||
+                        !$this->isApplicablePromo($promotion, $product)
+                    ) {
+                        continue;
+                    }
+
+                    $itemDiscount = 0;
+
+                    if ($promotion->type === 'percentage') {
+                        $itemDiscount =
+                            $item['price'] * ($promotion->value / 100);
+
+                    } elseif ($promotion->type === 'fixed') {
+                        $itemDiscount = min(
+                            $promotion->value,
+                            $item['price']
+                        );
+                    }
+
+                    $cart[$key]['promotion_id'] = $promotion->id;
+                    $cart[$key]['product_discount'] = $itemDiscount;
+                }
+            }
+        }
+
+        // Simpan hasil perhitungan promo ke session.
+        session()->put('cart', $cart);
 
         return response()
-        ->view('home-page.cart', compact(
-            'cart',
-            'merchant',
-            'cartCount'
-        ))
-        ->header('Cache-Control', 'no-cache, no-store, must-revalidate')
-        ->header('Pragma', 'no-cache')
-        ->header('Expires', '0');
+            ->view('home-page.cart', compact(
+                'cart',
+                'merchant',
+                'cartCount',
+                'voucherDiscount',
+                'appliedVoucher'
+            ))
+            ->header('Cache-Control', 'no-cache, no-store, must-revalidate')
+            ->header('Pragma', 'no-cache')
+            ->header('Expires', '0');
     }
+
 
     private function isApplicablePromo($promotion, $product)
     {
@@ -178,39 +323,32 @@ class CartController extends Controller
         ->with('success', 'Item berhasil dihapus dari keranjang.');
     }
 
+    
     public function update(Request $request, $id)
     {
+        $request->validate([
+            'quantity' => 'required|integer|min:1'
+        ]);
+
         $cart = session()->get('cart', []);
 
-        if (isset($cart[$id])) {
-            $cart[$id]['quantity'] = $request->quantity;
-            
-            session()->put('cart', $cart);
-
-            $itemTotal = $cart[$id]['price'] * $cart[$id]['quantity'];
-            $itemDiscountTotal = $cart[$id]['product_discount'] * $cart[$id]['quantity'];
-
-            $grandTotal = 0;
-            $resDiscount = 0;
-            foreach ($cart as $item) {
-                $grandTotal += $item['price'] * $item['quantity'];
-                $resDiscount += $item['product_discount'] * $item['quantity'];
-
-            }
-
-            $total = $grandTotal - $resDiscount;
-
+        if (!isset($cart[$id])) {
             return response()->json([
-                'success' => true,
-                'itemTotal' => number_format($itemTotal, 0, ',', '.'),
-                'productDiscountTotal' => number_format($itemDiscountTotal, 0, ',', '.'),
-                'grandTotal' => number_format($grandTotal, 0, ',', '.'),
-                'discount' => number_format($resDiscount, 0, ',', '.'),
-                'total' => number_format($total, 0, ',', '.')
-            ]);
+                'success' => false,
+                'message' => 'Produk tidak ditemukan.'
+            ], 404);
         }
 
-        return response()->json(['success' => false]);
+        // Update quantity.
+        $cart[$id]['quantity'] = (int) $request->quantity;
+
+        // Simpan cart ke session.
+        session()->put('cart', $cart);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Jumlah produk berhasil diperbarui.'
+        ]);
     }
 
     public function updateNote(Request $request, $id)
@@ -274,20 +412,156 @@ class CartController extends Controller
             }
 
             $details = [];
-            $subtotal = 0;
             $subtotaldiscount = 0;
             $idPromotion = '';
+
+            $appliedVoucher = session()->get('applied_voucher');
+
+            $voucherDiscount = 0;
+
+            $currentTime = $now->format('H:i:s');
+
+            // Hitung subtotal keranjang.
+            $subtotal = 0;
+
+            foreach ($cart as $item) {
+                $subtotal +=
+                    (float) $item['price'] * (int) $item['quantity'];
+            }
+
+            /*
+            * JIKA VOUCHER AKTIF
+            * Promo otomatis tidak dijalankan.
+            */
+            if (!empty($appliedVoucher)) {
+
+                $voucher = Promotion::where(
+                    'id',
+                    $appliedVoucher['promotion_id'] ?? null
+                )
+                    ->where('promotion_method', 'voucher')
+                    ->where('is_active', true)
+                    ->with(['products', 'categories'])
+                    ->first();
+
+                $voucherValid = $voucher !== null;
+
+                // Periksa masa berlaku voucher.
+                if ($voucherValid) {
+                    if (
+                        $voucher->start_at &&
+                        $currentTime < $voucher->start_at
+                    ) {
+                        $voucherValid = false;
+                    }
+
+                    if (
+                        $voucher->end_at &&
+                        $currentTime > $voucher->end_at
+                    ) {
+                        $voucherValid = false;
+                    }
+                }
+
+                // Periksa minimum pembelian.
+                if (
+                    $voucherValid &&
+                    $subtotal < (float) $voucher->minimum_purchase
+                ) {
+                    $voucherValid = false;
+                }
+
+                // Periksa kuota voucher.
+                if (
+                    $voucherValid &&
+                    !is_null($voucher->quota)
+                ) {
+                    $usedQuota = DB::table('promotion_usages')
+                        ->where('promotion_id', $voucher->id)
+                        ->count();
+
+                    if ($usedQuota >= $voucher->quota) {
+                        $voucherValid = false;
+                    }
+                }
+
+                if ($voucherValid) {
+                    // Hitung subtotal produk yang memenuhi syarat voucher.
+                    $eligibleSubtotal = 0;
+
+                    foreach ($cart as $item) {
+                        $product = Product::find($item['product_id']);
+
+                        if (
+                            $product &&
+                            $this->isApplicablePromo($voucher, $product)
+                        ) {
+                            $eligibleSubtotal +=
+                                (float) $item['price'] *
+                                (int) $item['quantity'];
+                        }
+                    }
+
+                    if ($eligibleSubtotal > 0) {
+
+                        // Hitung diskon voucher.
+                        if ($voucher->type === 'percentage') {
+                            $voucherDiscount =
+                                $eligibleSubtotal * ($voucher->value / 100);
+
+                        } elseif ($voucher->type === 'fixed') {
+                            $voucherDiscount = min(
+                                $voucher->value,
+                                $eligibleSubtotal
+                            );
+                        }
+
+                        // Batasi diskon maksimum.
+                        if (
+                            !is_null($voucher->max_discount) &&
+                            $voucher->max_discount > 0
+                        ) {
+                            $voucherDiscount = min(
+                                $voucherDiscount,
+                                $voucher->max_discount
+                            );
+                        }
+
+                        $voucherDiscount = min(
+                            $voucherDiscount,
+                            $eligibleSubtotal
+                        );
+
+                    } else {
+                        $voucherValid = false;
+                    }
+                }
+
+                // Jika voucher tidak valid, hapus dari session.
+                if (!$voucherValid) {
+                    session()->forget('applied_voucher');
+                    $appliedVoucher = null;
+                    $voucherDiscount = 0;
+                }
+            }
 
             foreach ($cart as $id => $item) {
                 $qty = (int) ($item['quantity'] ?? 0);
                 $price = (int) ($item['price'] ?? 0);
-                $discount = (int) ($item['product_discount'] ?? 0);
+
+                if (empty($appliedVoucher)) {
+                    $discount = (int) ($item['product_discount'] ?? 0);
+                    Log::error('checkout x');
+                } else {
+                    $discount = 0;
+                    Log::error('checkout y');
+                }
+                
 
                 if ($qty <= 0 || $price < 0 || $discount < 0) {
                     throw new \Exception('Data produk dalam keranjang tidak valid.');
                 }
 
-                $subtotal += $qty * $price;
                 $subtotaldiscount += $qty * $discount;
 
                 if (!empty($item['promotion_id'])) {
@@ -305,7 +579,14 @@ class CartController extends Controller
                 ];
             }
 
+            if (!empty($appliedVoucher)) {
+                $subtotaldiscount = $voucherDiscount;
+            }
+
             $grandTotal = $subtotal - $subtotaldiscount;
+
+            Log::error('checkout x' . $grandTotal );
+            
 
             if ($grandTotal < 0) {
                 throw new \Exception('Total pembayaran tidak valid.');
@@ -428,6 +709,7 @@ class CartController extends Controller
 
             // Kosongkan cart hanya setelah database berhasil commit.
             session()->forget('cart');
+            session()->forget('applied_voucher');
 
             return redirect()->route('success', [
                 'id' => $transactionId
@@ -806,6 +1088,181 @@ class CartController extends Controller
             'whatsappUrl' => $waLink,
             'cartCount' => 0
         ]);
+    }
+
+
+    public function applyVoucher(Request $request)
+    {
+        $request->validate([
+            'voucher_code' => 'required|string|max:45',
+        ]);
+
+        try {
+            $code = strtoupper(trim($request->voucher_code));
+
+            $cart = session()->get('cart', []);
+
+            if (empty($cart)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Keranjang belanja kosong.',
+                ], 422);
+            }
+
+            $voucher = Promotion::where('code', $code)
+                ->where('promotion_method', 'voucher')
+                ->where('is_active', true)
+                ->first();
+
+            if (!$voucher) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Kode voucher tidak ditemukan atau tidak aktif.',
+                ], 422);
+            }
+
+            // Validasi jam berlaku.
+            $currentTime = now()->format('H:i:s');
+
+            if (
+                ($voucher->start_at && $currentTime < $voucher->start_at) ||
+                ($voucher->end_at && $currentTime > $voucher->end_at)
+            ) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Voucher belum berlaku atau sudah melewati masa berlaku.',
+                ], 422);
+            }
+
+            // Hitung subtotal keranjang.
+            $subtotal = 0;
+            $eligibleSubtotal = 0;
+            $hasApplicableProduct = false;
+
+            foreach ($cart as $item) {
+                $qty = (int) ($item['quantity'] ?? 0);
+                $price = (float) ($item['price'] ?? 0);
+
+                if ($qty <= 0 || $price < 0) {
+                    continue;
+                }
+
+                $itemSubtotal = $qty * $price;
+                $subtotal += $itemSubtotal;
+
+                $product = Product::find($item['product_id']);
+
+                if (
+                    $product &&
+                    $this->isApplicablePromo($voucher, $product)
+                ) {
+                    $eligibleSubtotal += $itemSubtotal;
+                    $hasApplicableProduct = true;
+                }
+            }
+
+            if (!$hasApplicableProduct || $eligibleSubtotal <= 0) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Voucher tidak berlaku untuk produk di keranjang.',
+                ], 422);
+            }
+
+            // Validasi minimum pembelian.
+            if ($subtotal < (float) $voucher->minimum_purchase) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Minimum pembelian Rp ' .
+                        number_format($voucher->minimum_purchase, 0, ',', '.') .
+                        ' untuk menggunakan voucher ini.',
+                ], 422);
+            }
+
+            // Validasi kuota voucher.
+            if (!is_null($voucher->quota)) {
+                $usedQuota = DB::table('promotion_usages')
+                    ->where('promotion_id', $voucher->id)
+                    ->count();
+
+                if ($usedQuota >= $voucher->quota) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Kuota voucher sudah habis.',
+                    ], 422);
+                }
+            }
+
+            // Hitung diskon.
+            if ($voucher->type === 'percentage') {
+                $discount = $eligibleSubtotal * ($voucher->value / 100);
+            } elseif ($voucher->type === 'fixed') {
+                $discount = min($voucher->value, $eligibleSubtotal);
+            } else {
+                $discount = 0;
+            }
+
+            // Batasi diskon maksimal jika max_discount diisi.
+            if (!is_null($voucher->max_discount) && $voucher->max_discount > 0) {
+                $discount = min($discount, $voucher->max_discount);
+            }
+
+            $discount = min($discount, $subtotal);
+
+            if ($discount <= 0) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Voucher tidak menghasilkan potongan harga.',
+                ], 422);
+            }
+
+            // Simpan voucher ke session.
+            session()->put('applied_voucher', [
+                'promotion_id' => $voucher->id,
+                'code' => $voucher->code,
+            ]);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Voucher berhasil diterapkan.',
+                'code' => $voucher->code,
+                'discount' => number_format($discount, 0, ',', '.'),
+                'subtotal' => number_format($subtotal, 0, ',', '.'),
+                'total' => number_format(max(0, $subtotal - $discount), 0, ',', '.'),
+            ]);
+
+        } catch (\Throwable $e) {
+            Log::error('Gagal menerapkan voucher: ' . $e->getMessage());
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Terjadi kesalahan saat memvalidasi voucher.',
+            ], 500);
+        }
+    }
+
+
+    public function removeVoucher(Request $request)
+    {
+        try {
+            // Hapus voucher dari session
+            session()->forget('applied_voucher');
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Voucher berhasil dihapus.'
+            ]);
+
+        } catch (\Throwable $e) {
+
+            Log::error('Gagal menghapus voucher', [
+                'error' => $e->getMessage()
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal menghapus voucher.'
+            ], 500);
+        }
     }
 
 }

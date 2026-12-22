@@ -164,26 +164,29 @@ window.addEventListener('pageshow', function(event) {
                             </tr>
                         </thead>
                         <tbody>
-                            @php 
-                                $grandTotal = 0; 
+                            @php
+                                $grandTotal = 0;
                                 $rpdiscount = 0;
                             @endphp
-                            
+
                             @foreach ($cart as $id => $item)
 
-                            @php 
-                                $priceDiscount = "";
-                                $total = $item['price'] * $item['quantity']; 
-                                $subDiscount = $item['product_discount'] * $item['quantity'];
-                                $mPriceDiscount = number_format(($subDiscount), 0, ',', '.');
-                                
-                                if($item['product_discount'] == 0) {
-                                    $priceDiscount = "";
-                                } else {
-                                    $priceDiscount = "-Rp $mPriceDiscount" ;
+                            @php
+                                $priceDiscount = '';
+                                $total = $item['price'] * $item['quantity'];
+                                $subDiscount = ($item['product_discount'] ?? 0) * $item['quantity'];
+                                $mPriceDiscount = number_format($subDiscount, 0, ',', '.');
+
+                                // Promo otomatis hanya dihitung jika voucher tidak aktif.
+                                if (empty($appliedVoucher)) {
+                                    if (($item['product_discount'] ?? 0) != 0) {
+                                        $priceDiscount = "-Rp $mPriceDiscount";
+                                    }
+
+                                    $rpdiscount += $subDiscount;
                                 }
-                                $rpdiscount += $subDiscount;
-                                
+
+                                $grandTotal += $total;
                             @endphp
 
                             <tr>
@@ -241,9 +244,9 @@ window.addEventListener('pageshow', function(event) {
 
                                     Rp {{ number_format($total, 0, ',', '.') }}
 
-                                    @if($priceDiscount)
+                                    @if(empty($appliedVoucher) && $priceDiscount)
                                         <br>
-                                        {{ $priceDiscount }}
+                                        <span class="text-success">{{ $priceDiscount }}</span>
                                     @endif
 
                                 </td>
@@ -286,8 +289,14 @@ window.addEventListener('pageshow', function(event) {
 
                                 </td>
                             </tr>
-                            @php $grandTotal += $total; @endphp
+                            
                             @endforeach
+                            
+                            @if(!empty($appliedVoucher))
+                                @php
+                                    $rpdiscount = $voucherDiscount;
+                                @endphp
+                            @endif
                             
                         </tbody>
                         <tfoot class="table-light">
@@ -306,6 +315,32 @@ window.addEventListener('pageshow', function(event) {
                         </tfoot>
                     </table>
                 </div>
+
+
+                <!-- TOMBOL VOUCHER -->
+                <div class="mb-3">
+                    <button type="button"
+                        class="btn btn-outline-primary w-100 text-start py-3"
+                        data-bs-toggle="modal" data-bs-target="#voucherModal">
+                        <i class="bi bi-ticket-perforated me-2"></i>
+                        <strong>Punya Kode Voucher?</strong>
+                        <span class="float-end"><i class="bi bi-chevron-right"></i></span>
+                    </button>
+                </div>
+
+                @if(!empty($appliedVoucher))
+                    <div class="alert alert-success d-flex justify-content-between align-items-center">
+                        <div>
+                            <i class="bi bi-ticket-perforated me-2"></i>
+                            Voucher <strong>{{ $appliedVoucher['code'] }}</strong> berhasil digunakan.
+                        </div>
+
+                        <button type="button" id="remove-voucher"
+                            class="btn btn-sm btn-outline-danger">
+                            Hapus
+                        </button>
+                    </div>
+                @endif
 
                 <hr class="my-4">
                 <form id="checkout-form" action="/checkout" method="POST">
@@ -395,44 +430,36 @@ window.addEventListener('pageshow', function(event) {
         const quantityInput = document.getElementById(`quantity-${itemId}`);
         let currentQuantity = parseInt(quantityInput.value);
 
-        if (currentQuantity + change > 0) {
-            currentQuantity += change;
-            quantityInput.value = currentQuantity;
-
-            fetch(`/update-cart/${itemId}`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': '{{ csrf_token() }}'
-                    },
-                    body: JSON.stringify({
-                        quantity: currentQuantity
-                    })
-                })
-                .then(response => response.json())
-                .then(data => {
-                    if (data.success) {
-
-                        const totalElement = document.getElementById(`total-${itemId}`);
-                        if (totalElement) {
-                            const total = data.itemTotal;
-                            const discount = data.productDiscountTotal;
-                            if (discount == 0) {
-                                totalElement.textContent = `Rp ${total}`;
-                            } else {
-                                totalElement.innerText = `Rp ${total} \n  -Rp ${discount} `;
-                            }
-                        }
-
-                        document.getElementById('discount-total').textContent = `Rp ${data.discount}`;
-                        document.getElementById('grand-total').textContent = `Rp ${data.grandTotal}`;
-                        document.getElementById('total-bayar').textContent = `Rp ${data.total}`;
-                    } else {
-                        alert('Gagal memperbarui jumlah item.');
-                    }
-                });
+        if (currentQuantity + change <= 0) {
+            return;
         }
+
+        currentQuantity += change;
+
+        fetch(`/cart/update/${itemId}`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-TOKEN': '{{ csrf_token() }}'
+            },
+            body: JSON.stringify({
+                quantity: currentQuantity
+            })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                location.reload();
+            } else {
+                alert(data.message || 'Gagal memperbarui jumlah item.');
+            }
+        })
+        .catch(error => {
+            console.error(error);
+            alert('Terjadi kesalahan saat memperbarui keranjang.');
+        });
     }
+
     
 </script>
 
@@ -447,7 +474,7 @@ window.addEventListener('pageshow', function(event) {
             const itemId = this.dataset.id;
             const note = this.value;
 
-            fetch(`/update-cart-note/${itemId}`, {
+            fetch(`/cart/update-note/${itemId}`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -505,7 +532,172 @@ window.addEventListener('pageshow', function(event) {
             return false;
         }
     }, { once: true });
+
+
+    
+
 </script>
 
+
+
+<!-- MODAL VOUCHER -->
+<div class="modal fade" id="voucherModal" tabindex="-1"
+    aria-labelledby="voucherModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold" id="voucherModalLabel">
+                    <i class="bi bi-ticket-perforated text-primary me-2"></i>
+                    Gunakan Voucher
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="text-center mb-4">
+                    <div class="mb-3">
+                        <i class="bi bi-tags text-primary" style="font-size: 45px;"></i>
+                    </div>
+                    <h6 class="fw-bold">Masukkan Kode Voucher</h6>
+                    <p class="text-muted small mb-0">
+                        Masukkan kode voucher untuk mendapatkan potongan harga pesanan Anda.
+                    </p>
+                </div>
+
+                <form id="voucher-form">
+                    @csrf
+                    <div class="mb-3">
+                        <label for="voucher_code" class="form-label fw-semibold">Kode Voucher</label>
+                        <input type="text"
+                            class="form-control form-control-lg text-uppercase"
+                            id="voucher_code" name="voucher_code"
+                            placeholder="Contoh: HEMAT20" maxlength="50"
+                            autocomplete="off" required>
+                    </div>
+                    <div id="voucher-message" class="small mb-3"
+                        style="display: none;" role="alert"></div>
+                    <button type="submit" class="btn btn-primary w-100 py-2"
+                        id="apply-voucher-button">
+                        <i class="bi bi-check-circle me-1"></i>
+                        Terapkan Voucher
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+
+    const voucherForm = document.getElementById('voucher-form');
+    const voucherInput = document.getElementById('voucher_code');
+    const voucherMessage = document.getElementById('voucher-message');
+    const applyButton = document.getElementById('apply-voucher-button');
+
+    if (!voucherForm) return;
+
+    voucherForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+
+        const code = voucherInput.value.trim();
+
+        if (!code) {
+            voucherMessage.className = 'small mb-3 text-danger';
+            voucherMessage.textContent = 'Masukkan kode voucher.';
+            voucherMessage.style.display = 'block';
+            return;
+        }
+
+        applyButton.disabled = true;
+        applyButton.innerHTML = 'Memvalidasi...';
+
+        fetch('{{ route("cart.apply-voucher") }}', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': '{{ csrf_token() }}'
+            },
+            body: JSON.stringify({
+                voucher_code: code
+            })
+        })
+        .then(async response => {
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(data.message || 'Voucher tidak valid.');
+            }
+
+            return data;
+        })
+        .then(data => {
+            voucherMessage.className = 'small mb-3 text-success';
+            voucherMessage.textContent = data.message;
+            voucherMessage.style.display = 'block';
+
+            // Reload agar diskon otomatis diganti diskon voucher.
+            setTimeout(function () {
+                window.location.reload();
+            }, 800);
+        })
+        .catch(error => {
+            voucherMessage.className = 'small mb-3 text-danger';
+            voucherMessage.textContent = error.message;
+            voucherMessage.style.display = 'block';
+        })
+        .finally(() => {
+            applyButton.disabled = false;
+            applyButton.innerHTML =
+                '<i class="bi bi-check-circle me-1"></i> Terapkan Voucher';
+        });
+    });
+
+});
+
+
+document.addEventListener('DOMContentLoaded', function () {
+    const removeButton = document.getElementById('remove-voucher');
+
+    if (!removeButton) return;
+
+    removeButton.addEventListener('click', async function () {
+        if (!confirm('Hapus voucher yang sedang digunakan?')) return;
+
+        removeButton.disabled = true;
+        removeButton.textContent = 'Menghapus...';
+
+        try {
+            const response = await fetch(
+                '{{ route("cart.remove-voucher") }}',
+                {
+                    method: 'DELETE',
+                    headers: {
+                        'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                        'Accept': 'application/json'
+                    }
+                }
+            );
+
+            const data = await response.json();
+
+            if (!response.ok || !data.success) {
+                throw new Error(data.message || 'Gagal menghapus voucher.');
+            }
+
+            window.location.reload();
+
+        } catch (error) {
+            console.error(error);
+            alert(error.message);
+
+            removeButton.disabled = false;
+            removeButton.textContent = 'Hapus';
+        }
+    });
+});
+
+
+</script>
 
 @endsection

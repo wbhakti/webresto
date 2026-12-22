@@ -14,6 +14,7 @@ use App\Http\Controllers\LaporanKategoriController;
 use App\Http\Controllers\ProdukTerendahController;
 use App\Http\Controllers\LaporanPenjualanController;
 use App\Http\Controllers\OrderTrackingController;
+use App\Http\Controllers\CartController;
 
 /*
 |--------------------------------------------------------------------------
@@ -50,6 +51,7 @@ Route::get('/contact', 'App\Http\Controllers\HomeController@contact')
 |--------------------------------------------------------------------------
 */
 
+
 Route::prefix('cart')->name('cart.')->group(function () {
 
     Route::get('/', 'App\Http\Controllers\CartController@viewCart')
@@ -57,6 +59,13 @@ Route::prefix('cart')->name('cart.')->group(function () {
 
     Route::post('/add', 'App\Http\Controllers\CartController@addToCart')
         ->name('add');
+
+    // Voucher harus sebelum route /{id}
+    Route::post('/apply-voucher', [CartController::class, 'applyVoucher'])
+        ->name('apply-voucher');
+
+    Route::delete('/remove-voucher', [CartController::class, 'removeVoucher'])
+        ->name('remove-voucher');
 
     Route::delete('/{id}', 'App\Http\Controllers\CartController@remove')
         ->name('remove');
@@ -66,8 +75,8 @@ Route::prefix('cart')->name('cart.')->group(function () {
 
     Route::post('/update-note/{id}', 'App\Http\Controllers\CartController@updateNote')
         ->name('update-note');
-
 });
+
 
 Route::post('/checkout', 'App\Http\Controllers\CartController@checkout')
     ->name('checkout');
@@ -224,7 +233,6 @@ Route::prefix('dashboard')->group(function () {
 
 Route::get('/promotion/{id}', [PromotionController::class, 'show'])
     ->name('promotion.show');
-
 
 /*
 |--------------------------------------------------------------------------

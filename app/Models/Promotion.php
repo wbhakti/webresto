@@ -11,14 +11,20 @@ class Promotion extends Model
 
     protected $fillable = [
         'code',
+        'promotion_method',
         'name',
         'description',
         'type',
         'value',
+        'max_discount',
+        'minimum_purchase',
         'start_at',
         'end_at',
+        'quota',
+        'usage_limit_per_customer',
         'scope',
         'is_active',
+        'created_by',
     ];
 
     protected $casts = [
